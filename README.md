@@ -1,4 +1,4 @@
-# [PROJECT NAME] — Advanced Lua & Luau Obfuscator
+# [PROJECT NAME] — Advanced Lua & Luau Obfuscator  (Artex obfuscator)
 
 > A commercial-grade, hybrid Lua/Luau code protection platform built primarily in Rust.
 >
