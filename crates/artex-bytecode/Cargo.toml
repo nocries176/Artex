@@ -1,0 +1,8 @@
+[package]
+name = "artex-bytecode"
+description = "Version 1 bytecode representation, container serialization and validation for the Artex VM"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]

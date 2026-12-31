@@ -1,0 +1,20 @@
+[package]
+name = "artex-cli"
+description = "Command line interface for the Artex Lua/Luau obfuscator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "artex"
+path = "src/main.rs"
+
+[dependencies]
+artex-diagnostics = { path = "../artex-diagnostics" }
+artex-lexer = { path = "../artex-lexer" }
+artex-ast = { path = "../artex-ast" }
+artex-parser = { path = "../artex-parser" }
+artex-semantic = { path = "../artex-semantic" }
+artex-codegen = { path = "../artex-codegen" }
+artex-transformations = { path = "../artex-transformations" }
+artex-config = { path = "../artex-config" }

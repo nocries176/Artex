@@ -1,0 +1,9 @@
+[package]
+name = "artex-lexer"
+description = "Tokenizer for Lua 5.1 and Luau source code used by the Artex obfuscator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-diagnostics = { path = "../artex-diagnostics" }

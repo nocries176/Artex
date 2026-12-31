@@ -1,0 +1,8 @@
+[package]
+name = "artex-diagnostics"
+description = "Shared source locations, diagnostics and dialect definitions for the Artex obfuscator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]

@@ -1,0 +1,14 @@
+[package]
+name = "artex-codegen"
+description = "Lua 5.1 and Luau source generator for the Artex obfuscator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-ast = { path = "../artex-ast" }
+artex-diagnostics = { path = "../artex-diagnostics" }
+
+[dev-dependencies]
+artex-parser = { path = "../artex-parser" }
+artex-semantic = { path = "../artex-semantic" }

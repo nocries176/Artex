@@ -1,0 +1,11 @@
+[package]
+name = "artex-parser"
+description = "Recursive-descent + Pratt parser for Lua 5.1 and Luau"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-diagnostics = { path = "../artex-diagnostics" }
+artex-lexer = { path = "../artex-lexer" }
+artex-ast = { path = "../artex-ast" }

@@ -1,0 +1,13 @@
+[package]
+name = "artex-semantic"
+description = "Lexical scope, symbol table and reference analysis for the Artex obfuscator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-diagnostics = { path = "../artex-diagnostics" }
+artex-ast = { path = "../artex-ast" }
+
+[dev-dependencies]
+artex-parser = { path = "../artex-parser" }

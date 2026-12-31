@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/artex-diagnostics",
+    "crates/artex-lexer",
+    "crates/artex-ast",
+    "crates/artex-parser",
+    "crates/artex-semantic",
+    "crates/artex-codegen",
+    "crates/artex-bytecode",
+    "crates/artex-transformations",
+    "crates/artex-config",
+    "crates/artex-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

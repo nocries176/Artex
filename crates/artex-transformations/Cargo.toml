@@ -1,0 +1,16 @@
+[package]
+name = "artex-transformations"
+description = "AST transformation pipeline for the Artex obfuscator (renaming, string/constant protection, control flow)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-ast = { path = "../artex-ast" }
+artex-diagnostics = { path = "../artex-diagnostics" }
+artex-parser = { path = "../artex-parser" }
+artex-semantic = { path = "../artex-semantic" }
+getrandom = "0.2"
+
+[dev-dependencies]
+artex-codegen = { path = "../artex-codegen" }

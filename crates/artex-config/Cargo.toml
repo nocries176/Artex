@@ -1,0 +1,12 @@
+[package]
+name = "artex-config"
+description = "TOML configuration and validation for the Artex obfuscator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-diagnostics = { path = "../artex-diagnostics" }
+artex-transformations = { path = "../artex-transformations" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
