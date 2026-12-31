@@ -1829,11 +1829,11 @@ Phase A — container and section bounds:
    in v1, so any non-zero header flag is an error regardless of section
    contents.
 2. `blob_len == 16 + payload_len` exactly (no truncation, no trailing bytes).
-   `section_count` is bounded by `payload_len / 5` (each section needs at
-   least a 5-byte header) before looping.
-3. For every section header: check `offset + 5 <= payload_end`; read `kind`,
+   `section_count` is bounded by `payload_len / 6` (each section needs at
+   least a 6-byte header: `kind u8`, `flags u8`, `length u32`) before looping.
+3. For every section header: check `offset + 6 <= payload_end`; read `kind`,
    `flags`, `length`; reject any flag bit other than bit 0; check
-   `offset + length <= payload_end` before reading payload. `kind == 4`
+   `offset + 6 + length <= payload_end` before reading payload. `kind == 4`
    (`DEBUG`) is forbidden in v1 and is rejected whether or not its optional
    flag is set. Kinds `1..=3` are the known required sections: their optional
    flag (bit 0) must be zero, and they must be parsed as below. Unknown kinds

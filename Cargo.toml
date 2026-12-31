@@ -8,6 +8,7 @@ members = [
     "crates/artex-semantic",
     "crates/artex-codegen",
     "crates/artex-bytecode",
+    "crates/artex-vm",
     "crates/artex-transformations",
     "crates/artex-config",
     "crates/artex-cli",

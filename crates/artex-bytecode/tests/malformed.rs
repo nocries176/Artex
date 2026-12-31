@@ -307,6 +307,40 @@ fn section_table_rules_reject_flags_duplicates_missing_and_debug() {
 }
 
 #[test]
+fn section_count_and_header_bounds_use_six_byte_section_headers() {
+    // The layout-defined section header is kind u8 + flags u8 + length u32
+    // = 6 bytes. Two sections therefore require at least 12 payload bytes.
+    let eleven_payload_bytes = [0u8; 11];
+    assert_eq!(
+        Module::decode(&raw_payload_blob(2, &eleven_payload_bytes)),
+        Err(BytecodeError::SectionCountExceedsPayload {
+            section_count: 2,
+            payload_len: 11,
+        })
+    );
+
+    // Exactly 12 bytes admit two 6-byte headers: a zero-length CONSTANTS
+    // section followed by a zero-length optional unknown section. Scanning
+    // succeeds and the failure comes from parsing the CONSTANTS payload.
+    let two_complete_headers = [1, 0, 0, 0, 0, 0, 5, 1, 0, 0, 0, 0];
+    assert!(matches!(
+        Module::decode(&raw_payload_blob(2, &two_complete_headers)),
+        Err(BytecodeError::UnexpectedEnd {
+            section: "CONSTANTS",
+            ..
+        })
+    ));
+
+    // Two headers fit the count bound (12 bytes), but the first declares a
+    // 1-byte payload and leaves only 5 bytes for the second 6-byte header.
+    let short_second_header = [1, 0, 1, 0, 0, 0, 0xAA, 5, 1, 0, 0, 0];
+    assert_eq!(
+        Module::decode(&raw_payload_blob(2, &short_second_header)),
+        Err(BytecodeError::TruncatedSectionHeader { offset: 7 })
+    );
+}
+
+#[test]
 fn constants_section_rejects_bad_counts_tags_lengths_and_trailing_bytes() {
     assert_eq!(
         Module::decode(&with_payload(KIND_CONSTANTS, vec![0x01, 0x00, 0x01, 0x00],)),

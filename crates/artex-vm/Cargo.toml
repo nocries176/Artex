@@ -1,0 +1,9 @@
+[package]
+name = "artex-vm"
+description = "Artex VM runtime value model, bytecode loader, Rust reference interpreter and Lua 5.1 runtime template"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+artex-bytecode = { path = "../artex-bytecode" }
