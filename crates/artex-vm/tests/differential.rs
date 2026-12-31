@@ -1,4 +1,4 @@
-﻿//! Differential tests comparing the Rust reference interpreter, the real
+//! Differential tests comparing the Rust reference interpreter, the real
 //! Lua 5.1 runtime template and native Lua 5.1.5.
 //!
 //! Every fixture is a hand-built v1 module (no AST lowering). The Rust engine
@@ -159,6 +159,8 @@ local function classify(msg)
     return "length"
   elseif string.find(msg, "attempt to index", 1, true) then
     return "index"
+  elseif string.find(msg, "'for' ", 1, true) and string.find(msg, "must be a number", 1, true) then
+    return "for_number"
   else
     return "other"
   end
@@ -791,6 +793,154 @@ local r3 = nil
     }
 }
 
+fn table_case() -> DiffCase {
+    let module = simple_module(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0), // "a"
+            inst_bx(Opcode::LoadK, 2, 1), // 7
+            inst(Opcode::SetTable, 0, 1, 2),
+            inst(Opcode::GetTable, 3, 0, 1),
+            inst_bx(Opcode::LoadK, 4, 2), // "missing"
+            inst(Opcode::GetTable, 5, 0, 4),
+            inst_bx(Opcode::LoadK, 6, 3), // 1
+            inst_bx(Opcode::LoadK, 7, 4), // 8
+            inst(Opcode::SetTable, 0, 6, 7),
+            inst(Opcode::GetTable, 8, 0, 6),
+            return_none(),
+        ],
+        vec![
+            Constant::String(b"a".to_vec()),
+            Constant::Number(7.0),
+            Constant::String(b"missing".to_vec()),
+            Constant::Number(1.0),
+            Constant::Number(8.0),
+        ],
+        9,
+    );
+    DiffCase {
+        name: "table_get_set",
+        module,
+        max_registers: 9,
+        setup_lua: "",
+        setup_rust: setup_none,
+        env_keys: &[],
+        args_lua: "",
+        args_rust: no_args,
+        native_prelude: r#"
+local r0 = {}
+local r1 = "a"
+local r2 = 7
+r0[r1] = r2
+local r3 = r0[r1]
+local r4 = "missing"
+local r5 = r0[r4]
+local r6 = 1
+local r7 = 8
+r0[r6] = r7
+local r8 = r0[r6]
+"#,
+        native_registers: &["r0", "r3", "r5", "r8"],
+        check_registers: &[0, 3, 5, 8],
+    }
+}
+
+fn control_flow_case() -> DiffCase {
+    let module = simple_module(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0), // false
+            inst_bx(Opcode::LoadK, 1, 1), // "left"
+            inst(Opcode::Move, 2, 0, 0),
+            inst_sbx(Opcode::JmpIfNot, 2, 1),
+            inst(Opcode::Move, 2, 1, 0),
+            inst_bx(Opcode::LoadK, 3, 2), // 0 (truthy)
+            inst_bx(Opcode::LoadK, 4, 3), // "right"
+            inst(Opcode::Move, 5, 3, 0),
+            inst_sbx(Opcode::JmpIfNot, 5, 1),
+            inst(Opcode::Move, 5, 4, 0),
+            inst_bx(Opcode::LoadK, 6, 0), // false
+            inst(Opcode::Move, 7, 6, 0),
+            inst_sbx(Opcode::JmpIf, 7, 1),
+            inst(Opcode::Move, 7, 4, 0),
+            inst_bx(Opcode::LoadK, 8, 4), // true
+            inst(Opcode::Move, 9, 8, 0),
+            inst_sbx(Opcode::JmpIf, 9, 1),
+            inst(Opcode::Move, 9, 4, 0),
+            inst_sbx(Opcode::Jmp, 0, 1),
+            inst_bx(Opcode::LoadK, 0, 3), // skipped
+            return_none(),
+        ],
+        vec![
+            Constant::Boolean(false),
+            Constant::String(b"left".to_vec()),
+            Constant::Number(0.0),
+            Constant::String(b"right".to_vec()),
+            Constant::Boolean(true),
+        ],
+        10,
+    );
+    DiffCase {
+        name: "jumps_and_or",
+        module,
+        max_registers: 10,
+        setup_lua: "",
+        setup_rust: setup_none,
+        env_keys: &[],
+        args_lua: "",
+        args_rust: no_args,
+        native_prelude: r#"
+local r0 = false
+local r1 = "left"
+local r2 = r0 and r1
+local r3 = 0
+local r4 = "right"
+local r5 = r3 and r4
+local r6 = false
+local r7 = r6 or r4
+local r8 = true
+local r9 = r8 or r4
+"#,
+        native_registers: &["r0", "r2", "r5", "r7", "r9"],
+        check_registers: &[0, 2, 5, 7, 9],
+    }
+}
+
+fn numeric_for_case(
+    name: &'static str,
+    init: Constant,
+    limit: Constant,
+    step: Constant,
+    native_prelude: &'static str,
+) -> DiffCase {
+    let module = simple_module(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 1),
+            inst_bx(Opcode::LoadK, 2, 2),
+            inst_bx(Opcode::LoadK, 3, 3),
+            inst_sbx(Opcode::ForPrep, 0, 2),
+            inst(Opcode::Add, 3, 3, 0),
+            inst_sbx(Opcode::ForLoop, 0, -2),
+            return_none(),
+        ],
+        vec![init, limit, step, Constant::Number(0.0)],
+        4,
+    );
+    DiffCase {
+        name,
+        module,
+        max_registers: 4,
+        setup_lua: "",
+        setup_rust: setup_none,
+        env_keys: &[],
+        args_lua: "",
+        args_rust: no_args,
+        native_prelude,
+        native_registers: &["r3"],
+        check_registers: &[3],
+    }
+}
+
 #[test]
 fn differential_rust_lua_runtime_and_native_lua_supported_fixtures() {
     let cases = [
@@ -801,6 +951,36 @@ fn differential_rust_lua_runtime_and_native_lua_supported_fixtures() {
         globals_metatable_case(),
         special_numbers_case(),
         args_case(),
+        table_case(),
+        control_flow_case(),
+        numeric_for_case(
+            "numeric_for_positive",
+            Constant::Number(1.0),
+            Constant::Number(3.0),
+            Constant::Number(1.0),
+            "local r3 = 0\nfor i = 1, 3, 1 do r3 = r3 + i end\n",
+        ),
+        numeric_for_case(
+            "numeric_for_negative",
+            Constant::Number(3.0),
+            Constant::Number(1.0),
+            Constant::Number(-1.0),
+            "local r3 = 0\nfor i = 3, 1, -1 do r3 = r3 + i end\n",
+        ),
+        numeric_for_case(
+            "numeric_for_zero_step",
+            Constant::Number(1.0),
+            Constant::Number(3.0),
+            Constant::Number(0.0),
+            "local r3 = 0\nfor i = 1, 3, 0 do r3 = r3 + i end\n",
+        ),
+        numeric_for_case(
+            "numeric_for_strings",
+            Constant::String(b" 1 ".to_vec()),
+            Constant::String(b"3".to_vec()),
+            Constant::String(b"0x1".to_vec()),
+            "local r3 = 0\nfor i = \" 1 \", \"3\", \"0x1\" do r3 = r3 + i end\n",
+        ),
     ];
     for case in &cases {
         assert_case(case);
@@ -831,6 +1011,8 @@ fn classify_message(message: &str) -> &'static str {
         "length"
     } else if message.contains("attempt to index") {
         "index"
+    } else if message.contains("'for' ") && message.contains("must be a number") {
+        "for_number"
     } else {
         "other"
     }
@@ -992,6 +1174,57 @@ fn differential_rust_lua_runtime_and_native_lua_error_cases() {
             env_keys: &["out"],
             native_body: "local a = 5\nenv.out = a\nlocal b\nlocal c = a + b",
         },
+        ErrorCase {
+            name: "gettable_number",
+            module: simple_module(
+                vec![
+                    inst_bx(Opcode::LoadK, 0, 0),
+                    inst_bx(Opcode::LoadK, 1, 1),
+                    inst(Opcode::GetTable, 2, 0, 1),
+                    return_none(),
+                ],
+                vec![Constant::Number(1.0), Constant::String(b"k".to_vec())],
+                3,
+            ),
+            setup_lua: "",
+            setup_rust: setup_none,
+            env_keys: &[],
+            native_body: "local a = 1\nlocal b = \"k\"\nlocal c = a[b]",
+        },
+        ErrorCase {
+            name: "settable_number",
+            module: simple_module(
+                vec![
+                    inst_bx(Opcode::LoadK, 0, 0),
+                    inst_bx(Opcode::LoadK, 1, 1),
+                    inst(Opcode::SetTable, 0, 1, 0),
+                    return_none(),
+                ],
+                vec![Constant::Number(1.0), Constant::String(b"k".to_vec())],
+                2,
+            ),
+            setup_lua: "",
+            setup_rust: setup_none,
+            env_keys: &[],
+            native_body: "local a = 1\nlocal b = \"k\"\na[b] = a",
+        },
+        ErrorCase {
+            name: "numeric_for_initial_nil",
+            module: simple_module(
+                vec![
+                    inst_bx(Opcode::LoadK, 1, 0),
+                    inst_bx(Opcode::LoadK, 2, 1),
+                    inst_sbx(Opcode::ForPrep, 0, 0),
+                    return_none(),
+                ],
+                vec![Constant::Number(3.0), Constant::Number(1.0)],
+                3,
+            ),
+            setup_lua: "",
+            setup_rust: setup_none,
+            env_keys: &[],
+            native_body: "local sum = 0\nfor i = nil, 3, 1 do sum = sum + i end",
+        },
     ];
     for case in &cases {
         let rust = rust_error_trace(case);
@@ -1090,5 +1323,240 @@ print("ok")
             assert_eq!(snapshot.regs[2], Value::Nil);
         }
         _ => panic!("expected an arithmetic error"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 4.4: VARARG / SETLIST differential state and expansion cases
+// ---------------------------------------------------------------------------
+
+fn vararg_table_module() -> artex_bytecode::Module {
+    module_with_prototypes(
+        vec![Constant::Number(1.0)],
+        vec![Prototype {
+            param_count: 0,
+            is_vararg: true,
+            max_registers: 3,
+            upvalues: Vec::new(),
+            code: vec![
+                inst(Opcode::NewTable, 0, 0, 0),
+                inst_bx(Opcode::LoadK, 1, 0), // starting key = 1
+                inst(Opcode::Vararg, 2, 0, 0),
+                inst(Opcode::SetList, 0, 2, 1),
+                return_none(),
+            ],
+        }],
+        vec![RootPrototype {
+            proto_index: 0,
+            capture_count: 0,
+        }],
+    )
+}
+
+fn lua_value_literal(value: &Value) -> String {
+    match value {
+        Value::Nil => "nil".to_string(),
+        Value::Boolean(true) => "true".to_string(),
+        Value::Boolean(false) => "false".to_string(),
+        Value::Number(number) if number.is_finite() => format!("{number:?}"),
+        Value::Number(number) if number.is_infinite() && number.is_sign_positive() => {
+            "math.huge".to_string()
+        }
+        Value::Number(number) if number.is_infinite() => "(-math.huge)".to_string(),
+        Value::Number(_) => "(0/0)".to_string(),
+        Value::String(bytes) => lua_literal(bytes),
+        other => panic!("unsupported differential argument literal: {other:?}"),
+    }
+}
+
+fn lua_table_literal(values: &[Value]) -> String {
+    let items: Vec<String> = values.iter().map(lua_value_literal).collect();
+    format!("{{{}}}", items.join(", "))
+}
+
+fn table_lines_for(table: &TableRef, max_index: usize) -> String {
+    let borrowed = table.borrow();
+    let mut out = format!("table_non_nil={}\n", borrowed.raw_len());
+    for index in 1..=max_index {
+        let _ = writeln!(
+            &mut out,
+            "field:{index}={}",
+            encode_value(&borrowed.raw_get(&Value::Number(index as f64)))
+        );
+    }
+    out
+}
+
+fn rust_vararg_setlist_trace(args: &[Value]) -> String {
+    let blob = encode_module(&vararg_table_module());
+    let loaded = LoadedModule::decode(&blob).expect("vararg fixture loads");
+    let interpreter = Interpreter::new(loaded);
+    let env = Table::new();
+    let function = FunctionRef::root(0, env);
+    let outcome = interpreter
+        .execute_function(&function, args)
+        .expect("vararg fixture executes");
+    let RunOutcome::Unsupported {
+        opcode,
+        pc,
+        snapshot,
+    } = outcome
+    else {
+        panic!("vararg fixture must stop at RETURN");
+    };
+    assert_eq!((opcode, pc), (Opcode::Return, 4));
+    let mut out = format!(
+        "header:status=unsupported,pc={pc},opcode={},open_valid={},top={},nvarargs={}\n",
+        opcode.code(),
+        snapshot.open_valid,
+        snapshot.top,
+        snapshot.nvarargs
+    );
+    for (index, value) in snapshot.regs.iter().enumerate() {
+        let _ = writeln!(&mut out, "reg:{index}={}", encode_value(value));
+    }
+    let spill_non_nil = snapshot
+        .spill
+        .iter()
+        .filter(|value| **value != Value::Nil)
+        .count();
+    let _ = writeln!(&mut out, "spill_non_nil={spill_non_nil}");
+    let Value::Table(table) = &snapshot.regs[0] else {
+        panic!("newtable must populate R0");
+    };
+    out.push_str(&table_lines_for(table, args.len() + 1));
+    out
+}
+
+fn lua_runtime_vararg_setlist_trace(args: &[Value]) -> String {
+    let blob = encode_module(&vararg_table_module());
+    let args_literal = lua_table_literal(args);
+    let max_index = args.len() + 1;
+    let driver = format!(
+        r#"
+local rt = __artex
+{helpers}
+local mod = rt.module()
+local env = {{}}
+local fn = rt.make(0, {{}}, env)
+local result = rt.exec_root(mod, 0, fn, {{}}, {args_literal}, {nargs})
+assert(result.status == "unsupported")
+print("header:status=" .. result.status
+  .. ",pc=" .. result.pc
+  .. ",opcode=" .. result.opcode
+  .. ",open_valid=" .. tostring(result.frame.open_valid)
+  .. ",top=" .. result.frame.top
+  .. ",nvarargs=" .. result.frame.nvarargs)
+for i = 0, 2 do
+  print("reg:" .. i .. "=" .. enc(rt.read_reg(result.frame, i)))
+end
+local spill_non_nil = 0
+for _ in pairs(result.frame.spill) do spill_non_nil = spill_non_nil + 1 end
+print("spill_non_nil=" .. spill_non_nil)
+local t = rt.read_reg(result.frame, 0)
+local table_non_nil = 0
+for _ in pairs(t) do table_non_nil = table_non_nil + 1 end
+print("table_non_nil=" .. table_non_nil)
+for i = 1, {max_index} do
+  print("field:" .. i .. "=" .. enc(t[i]))
+end
+"#,
+        helpers = LUA_HELPERS,
+        args_literal = args_literal,
+        nargs = args.len(),
+        max_index = max_index,
+    );
+    run_runtime_driver(&blob, &driver)
+}
+
+fn native_vararg_table_trace(args: &[Value]) -> String {
+    let mut script = String::from(LUA_HELPERS);
+    script.push_str("\nlocal function build(...)\n  local t = { ... }\n  return t\nend\n");
+    script.push_str("local source = {}\n");
+    for (offset, value) in args.iter().enumerate() {
+        if *value != Value::Nil {
+            let _ = writeln!(
+                &mut script,
+                "source[{}] = {}",
+                offset + 1,
+                lua_value_literal(value)
+            );
+        }
+    }
+    if args.is_empty() {
+        script.push_str("local t = build()\n");
+    } else {
+        let _ = writeln!(
+            &mut script,
+            "local t = build(unpack(source, 1, {}))",
+            args.len()
+        );
+    }
+    script.push_str(
+        r#"local table_non_nil = 0
+for _ in pairs(t) do table_non_nil = table_non_nil + 1 end
+print("table_non_nil=" .. table_non_nil)
+"#,
+    );
+    for index in 1..=args.len() + 1 {
+        let _ = writeln!(
+            &mut script,
+            "print(\"field:\" .. {index} .. \"=\" .. enc(t[{index}]))"
+        );
+    }
+    run_lua(&script)
+}
+
+fn table_section(trace: &str) -> String {
+    trace
+        .lines()
+        .skip_while(|line| !line.starts_with("table_non_nil="))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn differential_vararg_setlist_zero_one_nil_and_large_expansion() {
+    let mut large = Vec::new();
+    for index in 1..=300 {
+        if index == 5 || index == 150 || index == 300 {
+            large.push(Value::Nil);
+        } else {
+            large.push(Value::Number(index as f64));
+        }
+    }
+    let cases: Vec<(&str, Vec<Value>)> = vec![
+        ("zero_values", Vec::new()),
+        ("one_nil", vec![Value::Nil]),
+        (
+            "holes_and_string",
+            vec![
+                Value::Number(10.0),
+                Value::Nil,
+                Value::from_text("x"),
+                Value::Number(40.0),
+            ],
+        ),
+        ("large_300_with_nils", large),
+    ];
+
+    for (name, args) in cases {
+        let rust = rust_vararg_setlist_trace(&args);
+        let lua = lua_runtime_vararg_setlist_trace(&args);
+        assert_eq!(
+            rust, lua,
+            "Rust vs Lua runtime vararg/SETLIST trace mismatch for {name}"
+        );
+        let native = native_vararg_table_trace(&args);
+        assert_eq!(
+            table_section(&rust).trim(),
+            native.trim(),
+            "Rust vs native Lua table trace mismatch for {name}"
+        );
+        assert_eq!(
+            table_section(&lua).trim(),
+            native.trim(),
+            "Lua runtime vs native Lua table trace mismatch for {name}"
+        );
     }
 }

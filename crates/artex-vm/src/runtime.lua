@@ -1,4 +1,4 @@
--- Artex VM runtime template (format v1, milestone 4.3)
+-- Artex VM runtime template (format v1, milestone 4.4)
 --
 -- Bootstrap: every host primitive is captured once into locals and validated
 -- before any user statement or bytecode can run. After this block the runtime
@@ -849,14 +849,198 @@ local function __artex_consume_open(frame, expected_base)
 end
 
 -- ---------------------------------------------------------------------------
--- Milestone 4.3 execution subset
+-- Milestone 4.4 execution subset
 -- ---------------------------------------------------------------------------
+
+local function __artex_is_space_byte(byte)
+  return byte == 32 or byte == 9 or byte == 10 or byte == 11 or byte == 12 or byte == 13
+end
+
+local function __artex_is_digit_byte(byte)
+  return byte >= 48 and byte <= 57
+end
+
+local function __artex_is_hex_byte(byte)
+  return (byte >= 48 and byte <= 57)
+      or (byte >= 65 and byte <= 70)
+      or (byte >= 97 and byte <= 102)
+end
+
+-- Lexical gate mirroring the reference parser before Lua's own numeric
+-- coercion (`value + 0`) supplies the exact host `strtod` result.
+local function __artex_is_lua_number_string(text)
+  local length = #text
+  for i = 1, length do
+    local byte = __rt_sbyte(text, i)
+    if byte == 110 or byte == 78 then
+      return false
+    end
+  end
+  local first = 1
+  while first <= length and __artex_is_space_byte(__rt_sbyte(text, first)) do
+    first = first + 1
+  end
+  local last = length
+  while last >= first and __artex_is_space_byte(__rt_sbyte(text, last)) do
+    last = last - 1
+  end
+  if first > last then
+    return false
+  end
+
+  local has_hex_marker = false
+  local i
+  for i = first, last do
+    local byte = __rt_sbyte(text, i)
+    if byte == 120 or byte == 88 then
+      has_hex_marker = true
+      break
+    end
+  end
+  local pos = first
+  local byte = __rt_sbyte(text, pos)
+  if byte == 43 or byte == 45 then
+    pos = pos + 1
+  end
+
+  if has_hex_marker then
+    if pos + 1 > last then
+      return false
+    end
+    if __rt_sbyte(text, pos) ~= 48 then
+      return false
+    end
+    byte = __rt_sbyte(text, pos + 1)
+    if byte ~= 120 and byte ~= 88 then
+      return false
+    end
+    pos = pos + 2
+    if pos > last then
+      return false
+    end
+    local significant = 0
+    local started = false
+    for i = pos, last do
+      byte = __rt_sbyte(text, i)
+      if not __artex_is_hex_byte(byte) then
+        return false
+      end
+      if byte ~= 48 then
+        started = true
+      end
+      if started then
+        significant = significant + 1
+      end
+    end
+    -- Matches the reference parser's u64 hex-integer acceptance bound.
+    return significant <= 16
+  end
+
+  if pos > last then
+    return false
+  end
+  local digits = 0
+  while pos <= last and __artex_is_digit_byte(__rt_sbyte(text, pos)) do
+    digits = digits + 1
+    pos = pos + 1
+  end
+  if pos <= last and __rt_sbyte(text, pos) == 46 then
+    pos = pos + 1
+    while pos <= last and __artex_is_digit_byte(__rt_sbyte(text, pos)) do
+      digits = digits + 1
+      pos = pos + 1
+    end
+  end
+  if digits == 0 then
+    return false
+  end
+  if pos <= last then
+    byte = __rt_sbyte(text, pos)
+    if byte == 101 or byte == 69 then
+      pos = pos + 1
+      if pos <= last then
+        byte = __rt_sbyte(text, pos)
+        if byte == 43 or byte == 45 then
+          pos = pos + 1
+        end
+      end
+      local exponent_digits = 0
+      while pos <= last and __artex_is_digit_byte(__rt_sbyte(text, pos)) do
+        exponent_digits = exponent_digits + 1
+        pos = pos + 1
+      end
+      if exponent_digits == 0 then
+        return false
+      end
+    end
+  end
+  return pos > last
+end
+
+local function __artex_for_number(value, what)
+  if __rt_type(value) == "number" then
+    return value
+  end
+  if __rt_type(value) == "string" and __artex_is_lua_number_string(value) then
+    local converted = value + 0
+    -- Arithmetic coercion turns a parsed negative zero into +0; restore the
+    -- sign so numeric strings match `tonumber` and the Rust reference.
+    if converted == 0 then
+      local pos = 1
+      local length = #value
+      while pos <= length and __artex_is_space_byte(__rt_sbyte(value, pos)) do
+        pos = pos + 1
+      end
+      if pos <= length and __rt_sbyte(value, pos) == 45 then
+        converted = -converted
+      end
+    end
+    return converted
+  end
+  __rt_error("'for' " .. what .. " must be a number", 0)
+end
+
+local function __artex_setlist(frame, a, b, c)
+  -- 1. Defensive canonical-placement recheck.
+  if not (a < b and c < b and a ~= c) then
+    __artex_invalid("SETLIST operands")
+  end
+  -- 2. Ordered open-range guards (active, exact base, no underflow).
+  __artex_check_open(frame, b)
+  -- 3. Capture table and starting key, then validate key before mutation.
+  local table_value = frame.regs[a + 1]
+  local key_value = frame.regs[c + 1]
+  if __rt_type(key_value) ~= "number"
+      or key_value ~= key_value
+      or key_value < 1
+      or key_value ~= __rt_floor(key_value)
+      or key_value - key_value ~= 0 then
+    __artex_invalid("SETLIST base")
+  end
+  if __rt_type(table_value) ~= "table" then
+    __rt_error("attempt to index a " .. __rt_type(table_value) .. " value", 0)
+  end
+
+  local count = frame.top - b
+  local offset
+  for offset = 0, count - 1 do
+    local addr = b + offset
+    local value = __artex_read_addr(frame, addr)
+    table_value[key_value + offset] = value
+    __artex_clear_addr(frame, addr)
+  end
+  frame.top = b
+  frame.open_valid = false
+end
 
 local __artex_supported = {
   [0] = true,  -- MOVE
   [1] = true,  -- LOADK
   [2] = true,  -- LOADNIL
   [3] = true,  -- LOADBOOL
+  [4] = true,  -- NEWTABLE
+  [5] = true,  -- GETTABLE
+  [6] = true,  -- SETTABLE
   [7] = true,  -- GETGLOBAL
   [8] = true,  -- SETGLOBAL
   [9] = true,  -- ADD
@@ -873,6 +1057,13 @@ local __artex_supported = {
   [20] = true, -- UNM
   [21] = true, -- NOT
   [22] = true, -- LEN
+  [23] = true, -- JMP
+  [24] = true, -- JMPIF
+  [25] = true, -- JMPIFNOT
+  [29] = true, -- VARARG
+  [36] = true, -- FORPREP
+  [37] = true, -- FORLOOP
+  [38] = true, -- SETLIST
 }
 
 local function __artex_exec_root(module, proto_index, fn, captures, args, nargs)
@@ -917,9 +1108,12 @@ local function __artex_exec_root(module, proto_index, fn, captures, args, nargs)
     local c = cs[index]
     local advance = 1
 
-    -- Every 4.3 opcode is a non-consumer, non-producer instruction: an
-    -- active range always expires before the operation takes effect.
-    __artex_expire_open(frame)
+    -- Every supported non-consumer instruction expires an active range
+    -- before executing. SETLIST is the only supported consumer and performs
+    -- its own ordered guards; VARARG expires here and then arms its range.
+    if op ~= 38 then
+      __artex_expire_open(frame)
+    end
 
     if op == 0 then -- MOVE
       frame.regs[a + 1] = frame.regs[b + 1]
@@ -973,6 +1167,98 @@ local function __artex_exec_root(module, proto_index, fn, captures, args, nargs)
       frame.regs[a + 1] = not frame.regs[b + 1]
     elseif op == 22 then -- LEN
       frame.regs[a + 1] = #frame.regs[b + 1]
+    elseif op == 4 then -- NEWTABLE
+      frame.regs[a + 1] = {}
+    elseif op == 5 then -- GETTABLE (host indexing, honors __index)
+      frame.regs[a + 1] = frame.regs[b + 1][frame.regs[c + 1]]
+    elseif op == 6 then -- SETTABLE (host assignment, honors __newindex)
+      frame.regs[a + 1][frame.regs[b + 1]] = frame.regs[c + 1]
+    elseif op == 23 then -- JMP
+      local bx = b + c * 256
+      local sbx = bx
+      if sbx >= 32768 then
+        sbx = sbx - 65536
+      end
+      advance = 1 + sbx
+    elseif op == 24 then -- JMPIF
+      if frame.regs[a + 1] then
+        local bx = b + c * 256
+        local sbx = bx
+        if sbx >= 32768 then
+          sbx = sbx - 65536
+        end
+        advance = 1 + sbx
+      end
+    elseif op == 25 then -- JMPIFNOT
+      if not frame.regs[a + 1] then
+        local bx = b + c * 256
+        local sbx = bx
+        if sbx >= 32768 then
+          sbx = sbx - 65536
+        end
+        advance = 1 + sbx
+      end
+    elseif op == 29 then -- VARARG (pure producer)
+      local count
+      if b == 0 then
+        count = frame.nvarargs
+      elseif b == 1 then
+        count = 0
+      else
+        count = b - 1
+      end
+      local varargs = frame.varargs
+      local offset
+      for offset = 0, count - 1 do
+        local value = nil
+        if varargs ~= nil then
+          value = varargs[offset + 1]
+        end
+        __artex_write_addr(frame, a + offset, value)
+      end
+      __artex_arm_open(frame, a, count)
+    elseif op == 36 then -- FORPREP
+      local init = __artex_for_number(frame.regs[a + 1], "initial value")
+      frame.regs[a + 1] = init
+      local limit = __artex_for_number(frame.regs[a + 2], "limit")
+      frame.regs[a + 2] = limit
+      local step = __artex_for_number(frame.regs[a + 3], "step")
+      frame.regs[a + 3] = step
+      local initial_ok
+      if step > 0 then
+        initial_ok = init <= limit
+      else
+        initial_ok = limit <= init
+      end
+      if not initial_ok then
+        local bx = b + c * 256
+        local sbx = bx
+        if sbx >= 32768 then
+          sbx = sbx - 65536
+        end
+        advance = 1 + sbx
+      end
+    elseif op == 37 then -- FORLOOP
+      local step = frame.regs[a + 3]
+      local next_index = frame.regs[a + 1] + step
+      frame.regs[a + 1] = next_index
+      local limit = frame.regs[a + 2]
+      local continue_loop
+      if step > 0 then
+        continue_loop = next_index <= limit
+      else
+        continue_loop = limit <= next_index
+      end
+      if continue_loop then
+        local bx = b + c * 256
+        local sbx = bx
+        if sbx >= 32768 then
+          sbx = sbx - 65536
+        end
+        advance = 1 + sbx
+      end
+    elseif op == 38 then -- SETLIST (open consumer)
+      __artex_setlist(frame, a, b, c)
     end
 
     frame.pc = pc + advance
@@ -1068,5 +1354,6 @@ local __artex = {
   arm_open = __artex_arm_open,
   check_open = __artex_check_open,
   consume_open = __artex_consume_open,
+  setlist = __artex_setlist,
   supported = __artex_supported,
 }

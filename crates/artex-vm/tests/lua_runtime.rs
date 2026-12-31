@@ -10,6 +10,40 @@ fn simple(code: Vec<Instruction>, constants: Vec<Constant>, max_registers: u8) -
     simple_module(code, constants, max_registers)
 }
 
+fn vararg(code: Vec<Instruction>, constants: Vec<Constant>, max_registers: u8) -> Module {
+    Module::new(
+        constants,
+        vec![Prototype {
+            param_count: 0,
+            is_vararg: true,
+            max_registers,
+            upvalues: Vec::new(),
+            code,
+        }],
+        vec![RootPrototype {
+            proto_index: 0,
+            capture_count: 0,
+        }],
+    )
+}
+
+fn numeric_for_module(init: Constant, limit: Constant, step: Constant) -> Module {
+    simple(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 1),
+            inst_bx(Opcode::LoadK, 2, 2),
+            inst_bx(Opcode::LoadK, 3, 3),
+            inst_sbx(Opcode::ForPrep, 0, 2), // exit = RETURN pc7
+            inst(Opcode::Add, 3, 3, 0),
+            inst_sbx(Opcode::ForLoop, 0, -2), // body = pc5
+            return_none(),
+        ],
+        vec![init, limit, step, Constant::Number(0.0)],
+        4,
+    )
+}
+
 #[test]
 fn lua_515_version_is_confirmed_and_runtime_smoke_executes() {
     let _ = lua_executable();
@@ -2308,24 +2342,30 @@ fn lua_runtime_loader_accepts_full_valid_isa_surface_and_predecodes_once() {
         (3, raw::number_body(1.5)),
         (4, raw::string_body(b"g")),
     ]);
-    // A harmless prefix using 4.3 ops, then one of every later opcode with
-    // canonical operands and in-range targets. None of the unsupported
-    // instructions execute.
+    // Setup makes every milestone-4.4 instruction execute safely; execution
+    // then stops at CALL (still unsupported in 4.4, milestone 4.5).
     words.push(raw::word(0, 0, 1, 0)); // MOVE R0 R1
-    words.push(raw::word(1, 0, 3, 0)); // LOADK R0 K3
-    words.push(raw::word(2, 0, 2, 0)); // LOADNIL R0..R1
+    words.push(raw::word(1, 1, 3, 0)); // LOADK R1 K3 (1.5)
+    words.push(raw::word(2, 0, 1, 0)); // LOADNIL R0 only
     words.push(raw::word(3, 0, 1, 0)); // LOADBOOL R0 true
     words.push(raw::word(4, 0, 0, 0)); // NEWTABLE R0
-    words.push(raw::word(5, 0, 1, 2)); // GETTABLE R0 R1 R2
-    words.push(raw::word(6, 0, 1, 2)); // SETTABLE R0 R1 R2
-    words.push(raw::word(7, 0, 4, 0)); // GETGLOBAL R0 K4 ("g")
-    words.push(raw::word(8, 0, 4, 0)); // SETGLOBAL R0 K4
-    for op in 9u8..=19u8 {
-        words.push(raw::word(op, 0, 1, 2)); // binary arithmetic/compare
+    words.push(raw::word(5, 2, 0, 1)); // GETTABLE R2 R0 R1 -> nil
+    words.push(raw::word(6, 0, 1, 2)); // SETTABLE R0 R1 R2 -> t[1.5] = nil
+    words.push(raw::word(7, 0, 4, 0)); // GETGLOBAL R0 K4 ("g") -> nil
+    words.push(raw::word(8, 0, 4, 0)); // SETGLOBAL R0 K4 -> g = nil
+    for op in 9u8..=14u8 {
+        words.push(raw::word(op, 0, 1, 1)); // numeric binary arithmetic
     }
-    for op in 20u8..=22u8 {
-        words.push(raw::word(op, 0, 1, 0)); // AB unary ops (C must be zero)
+    words.push(raw::word(15, 3, 1, 1)); // CONCAT R3 = "1.5" (3 bytes)
+    for op in 16u8..=19u8 {
+        words.push(raw::word(op, 0, 1, 1)); // numeric comparisons
     }
+    words.push(raw::word(20, 0, 1, 0)); // UNM R0 R1
+    words.push(raw::word(21, 0, 1, 0)); // NOT R0 R1
+    words.push(raw::word(22, 0, 3, 0)); // LEN R0 R3 -> 6 (truthy)
+    words.push(raw::word(23, 0, 0, 0)); // JMP +0
+    words.push(raw::word(24, 0, 0, 0)); // JMPIF R0 +0 (taken to next)
+    words.push(raw::word(25, 0, 0, 0)); // JMPIFNOT R0 +0 (not taken)
     words.push(raw::word(23, 0, 0, 0)); // JMP +0
     words.push(raw::word(24, 0, 0, 0)); // JMPIF R0 +0
     words.push(raw::word(25, 0, 0, 0)); // JMPIFNOT R0 +0
@@ -2363,20 +2403,769 @@ fn lua_runtime_loader_accepts_full_valid_isa_surface_and_predecodes_once() {
 local rt = __artex
 local mod = rt.load(__artex_blob)
 assert(mod.nproto == 2 and mod.nroots == 1 and mod.nconst == 5)
-assert(mod.prototypes[1].code_len == 40)
+assert(mod.prototypes[1].code_len == 43)
 assert(mod.prototypes[1].ops[5] == 4)
 assert(mod.prototypes[1].as[5] == 0)
 assert(mod.prototypes[1].ops[6] == 5)
 assert(mod.prototypes[2].ops[1] == 28)
--- Make root 0 with one captured cell and execute; stops immediately at
--- NEWTABLE after the MOVE/LOADK/LOADNIL/LOADBOOL prefix executes.
+-- Root 0 has one captured cell; the 4.4 instructions execute and execution
+-- stops at CALL pc29 (milestone 4.5).
 local cell = {}
 local env = {}
 local fn = rt.make(0, { [1] = cell }, env)
 local result = rt.exec_root(mod, 0, fn, { [1] = cell }, {}, 0)
-assert(result.status == "unsupported" and result.opcode == 4 and result.pc == 4)
-assert(rt.read_reg(result.frame, 0) == true)
+assert(result.status == "unsupported" and result.opcode == 26 and result.pc == 29)
+assert(rt.read_reg(result.frame, 0) == 6)
+assert(rt.read_reg(result.frame, 1) == 1.5)
+assert(rt.read_reg(result.frame, 3) == "1.51.5")
 print("ok")
 "#;
     assert_eq!(run_runtime_driver(&blob, driver).trim(), "ok");
+}
+
+#[test]
+fn lua_runtime_executes_newtable_gettable_and_settable() {
+    let module = simple(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0), // "key"
+            inst_bx(Opcode::LoadK, 2, 1), // 7
+            inst(Opcode::SetTable, 0, 1, 2),
+            inst(Opcode::GetTable, 3, 0, 1),
+            inst_bx(Opcode::LoadK, 4, 2), // "missing"
+            inst(Opcode::GetTable, 5, 0, 4),
+            inst_bx(Opcode::LoadK, 6, 3), // 1
+            inst_bx(Opcode::LoadK, 7, 4), // 8
+            inst(Opcode::SetTable, 0, 6, 7),
+            inst(Opcode::GetTable, 8, 0, 6),
+            return_none(),
+        ],
+        vec![
+            Constant::String(b"key".to_vec()),
+            Constant::Number(7.0),
+            Constant::String(b"missing".to_vec()),
+            Constant::Number(1.0),
+            Constant::Number(8.0),
+        ],
+        9,
+    );
+    check_fixture(
+        &module,
+        "",
+        "",
+        0,
+        r#"
+assert(result.pc == 11 and result.opcode == 28)
+assert(type(rt.read_reg(result.frame, 0)) == "table")
+assert(rt.read_reg(result.frame, 3) == 7)
+assert(rt.read_reg(result.frame, 5) == nil)
+assert(rt.read_reg(result.frame, 8) == 8)
+local t = rt.read_reg(result.frame, 0)
+assert(t.key == 7 and t[1] == 8 and t[2] == nil)
+"#,
+    );
+
+    // Host indexing honors __index and __newindex, exactly like t[k]/t[k]=v.
+    let proxy_module = simple(
+        vec![
+            inst_bx(Opcode::GetGlobal, 0, 0), // proxy
+            inst_bx(Opcode::LoadK, 1, 1),     // "a"
+            inst(Opcode::GetTable, 2, 0, 1),
+            inst_bx(Opcode::LoadK, 3, 2), // 5
+            inst(Opcode::SetTable, 0, 1, 3),
+            inst(Opcode::GetTable, 4, 0, 1),
+            inst_bx(Opcode::LoadK, 5, 3), // "absent"
+            inst(Opcode::GetTable, 6, 0, 5),
+            return_none(),
+        ],
+        vec![
+            Constant::String(b"proxy".to_vec()),
+            Constant::String(b"a".to_vec()),
+            Constant::Number(5.0),
+            Constant::String(b"absent".to_vec()),
+        ],
+        7,
+    );
+    check_fixture(
+        &proxy_module,
+        r#"
+local sink = {}
+local proxy = setmetatable({}, {
+  __index = function(_, key)
+    if key == "a" then return 11 end
+  end,
+  __newindex = function(_, key, value)
+    sink[key] = value
+  end,
+})
+env.proxy = proxy
+"#,
+        "",
+        0,
+        r#"
+assert(rt.read_reg(result.frame, 2) == 11)
+assert(sink.a == 5)
+assert(rt.read_reg(result.frame, 4) == 11)
+assert(rt.read_reg(result.frame, 6) == nil)
+assert(rawget(proxy, "a") == nil)
+"#,
+    );
+
+    let get_error = simple(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 1),
+            inst(Opcode::GetTable, 2, 0, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0), Constant::String(b"k".to_vec())],
+        3,
+    );
+    check_fixture_error(&get_error, "", "", 0, "attempt to index", "");
+    let set_error = simple(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 1),
+            inst(Opcode::SetTable, 0, 1, 0),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0), Constant::String(b"k".to_vec())],
+        2,
+    );
+    check_fixture_error(&set_error, "", "", 0, "attempt to index", "");
+}
+
+#[test]
+fn lua_runtime_executes_jumps_conditionals_and_range_expiry() {
+    let module = simple(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0),     // false
+            inst_sbx(Opcode::JmpIf, 0, 1),    // not taken
+            inst_bx(Opcode::LoadK, 1, 1),     // R1 = 10
+            inst_sbx(Opcode::JmpIfNot, 0, 1), // taken -> pc5
+            inst_bx(Opcode::LoadK, 1, 3),     // skipped
+            inst_bx(Opcode::LoadK, 2, 2),     // true
+            inst_sbx(Opcode::JmpIf, 2, 1),    // taken -> pc8
+            inst_bx(Opcode::LoadK, 3, 3),     // skipped
+            inst_bx(Opcode::LoadK, 3, 4),     // 0 (truthy)
+            inst_sbx(Opcode::JmpIfNot, 3, 1), // not taken
+            inst_bx(Opcode::LoadK, 4, 1),     // R4 = 10
+            inst_bx(Opcode::LoadK, 5, 5),     // "" (truthy)
+            inst_sbx(Opcode::JmpIf, 5, 1),    // taken -> pc14
+            inst_bx(Opcode::LoadK, 4, 3),     // skipped
+            return_none(),
+        ],
+        vec![
+            Constant::Boolean(false),
+            Constant::Number(10.0),
+            Constant::Boolean(true),
+            Constant::Number(99.0),
+            Constant::Number(0.0),
+            Constant::String(Vec::new()),
+        ],
+        6,
+    );
+    check_fixture(
+        &module,
+        "",
+        "",
+        0,
+        r#"
+assert(result.pc == 14 and result.opcode == 28)
+assert(rt.read_reg(result.frame, 1) == 10)
+assert(rt.read_reg(result.frame, 2) == true)
+assert(rt.read_reg(result.frame, 3) == 0)
+assert(rt.read_reg(result.frame, 4) == 10)
+assert(rt.read_reg(result.frame, 5) == "")
+"#,
+    );
+
+    // Unconditional JMP skips the next instruction and expires an active range.
+    let jump = simple(
+        vec![
+            inst_sbx(Opcode::Jmp, 0, 1),
+            inst_bx(Opcode::LoadK, 0, 0),
+            inst_bx(Opcode::LoadK, 0, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(99.0), Constant::Number(7.0)],
+        2,
+    );
+    check_fixture(
+        &jump,
+        "",
+        "",
+        0,
+        r#"
+assert(rt.read_reg(result.frame, 0) == 7)
+"#,
+    );
+
+    // A jump between VARARG and SETLIST expires the producer range.
+    for (condition, impulse) in [
+        (Opcode::JmpIf, Constant::Boolean(true)),
+        (Opcode::JmpIfNot, Constant::Boolean(false)),
+    ] {
+        let expired = vararg(
+            vec![
+                inst(Opcode::NewTable, 0, 0, 0),
+                inst_bx(Opcode::LoadK, 1, 0), // key = 1
+                inst_bx(Opcode::LoadK, 3, 1), // jump condition
+                inst(Opcode::Vararg, 2, 0, 0),
+                inst_sbx(condition, 3, 0),
+                inst(Opcode::SetList, 0, 2, 1),
+                return_none(),
+            ],
+            vec![Constant::Number(1.0), impulse],
+            4,
+        );
+        check_fixture_error(
+            &expired,
+            "",
+            "7",
+            1,
+            "artex vm: invalid bytecode: no active open range",
+            "",
+        );
+    }
+}
+
+#[test]
+fn lua_runtime_executes_numeric_for_and_converts_controls() {
+    let cases: &[(Constant, Constant, Constant, f64, Option<f64>)] = &[
+        (
+            Constant::Number(1.0),
+            Constant::Number(3.0),
+            Constant::Number(1.0),
+            6.0,
+            Some(4.0),
+        ),
+        (
+            Constant::Number(3.0),
+            Constant::Number(1.0),
+            Constant::Number(-1.0),
+            6.0,
+            Some(0.0),
+        ),
+        (
+            Constant::Number(5.0),
+            Constant::Number(1.0),
+            Constant::Number(1.0),
+            0.0,
+            Some(5.0),
+        ),
+        (
+            Constant::Number(1.0),
+            Constant::Number(3.0),
+            Constant::Number(0.0),
+            0.0,
+            Some(1.0),
+        ),
+        (
+            Constant::Number(1.0),
+            Constant::Number(3.0),
+            Constant::Number(f64::NAN),
+            0.0,
+            Some(1.0),
+        ),
+        (
+            Constant::Number(1.0),
+            Constant::Number(1.0),
+            Constant::Number(f64::INFINITY),
+            1.0,
+            Some(f64::INFINITY),
+        ),
+        (
+            Constant::String(b" 1 ".to_vec()),
+            Constant::String(b"3".to_vec()),
+            Constant::String(b"0x1".to_vec()),
+            6.0,
+            Some(4.0),
+        ),
+    ];
+    for (init, limit, step, sum, final_index) in cases {
+        let module = numeric_for_module(init.clone(), limit.clone(), step.clone());
+        let expected = final_index.expect("numeric-for case has final index");
+        let index_expr = if expected.is_nan() {
+            "local index = rt.read_reg(result.frame, 0); assert(index ~= index)".to_string()
+        } else if expected.is_infinite() {
+            "assert(rt.read_reg(result.frame, 0) == math.huge)".to_string()
+        } else {
+            format!("assert(rt.read_reg(result.frame, 0) == {expected})")
+        };
+        let checks = format!(
+            r#"
+assert(result.pc == 7 and result.opcode == 28)
+assert(rt.read_reg(result.frame, 3) == {sum})
+{index_expr}
+"#
+        );
+        check_fixture(&module, "", "", 0, &checks);
+    }
+
+    // Converted controls are rewritten in place as numbers.
+    let strings = numeric_for_module(
+        Constant::String(b" 1 ".to_vec()),
+        Constant::String(b"3".to_vec()),
+        Constant::String(b"0x1".to_vec()),
+    );
+    check_fixture(
+        &strings,
+        "",
+        "",
+        0,
+        r#"
+assert(rt.read_reg(result.frame, 0) == 4)
+assert(rt.read_reg(result.frame, 1) == 3)
+assert(rt.read_reg(result.frame, 2) == 1)
+assert(rt.read_reg(result.frame, 3) == 6)
+"#,
+    );
+
+    // String coercion preserves negative zero, as native tonumber does.
+    let negative_zero = numeric_for_module(
+        Constant::String(b" -0 ".to_vec()),
+        Constant::String(b"-1".to_vec()),
+        Constant::String(b"1".to_vec()),
+    );
+    check_fixture(
+        &negative_zero,
+        "",
+        "",
+        0,
+        r#"
+local index = rt.read_reg(result.frame, 0)
+assert(index == 0 and 1 / index < 0)
+assert(rt.read_reg(result.frame, 1) == -1)
+assert(rt.read_reg(result.frame, 2) == 1)
+assert(rt.read_reg(result.frame, 3) == 0)
+"#,
+    );
+}
+
+#[test]
+fn lua_runtime_numeric_for_reports_conversion_errors_in_field_order() {
+    let cases: &[(&str, Constant, Constant, Constant)] = &[
+        (
+            "initial value",
+            Constant::Nil,
+            Constant::Number(3.0),
+            Constant::Number(1.0),
+        ),
+        (
+            "limit",
+            Constant::String(b"1".to_vec()),
+            Constant::String(b"bad".to_vec()),
+            Constant::Number(1.0),
+        ),
+        (
+            "step",
+            Constant::Number(1.0),
+            Constant::Number(3.0),
+            Constant::Boolean(true),
+        ),
+    ];
+    for (field, init, limit, step) in cases {
+        let module = numeric_for_module(init.clone(), limit.clone(), step.clone());
+        let expected = format!("'for' {field} must be a number");
+        check_fixture_error(&module, "", "", 0, &expected, "");
+    }
+}
+
+#[test]
+fn lua_runtime_executes_vararg_as_a_pure_producer() {
+    let all = vararg(
+        vec![inst(Opcode::Vararg, 1, 0, 0), return_none()],
+        Vec::new(),
+        2,
+    );
+    check_fixture(
+        &all,
+        "",
+        r#"10, nil, "x", 40"#,
+        4,
+        r#"
+assert(result.pc == 1 and result.opcode == 28)
+assert(rt.read_reg(result.frame, 1) == 10)
+assert(rt.read_addr(result.frame, 2) == nil)
+assert(rt.read_addr(result.frame, 3) == "x")
+assert(rt.read_addr(result.frame, 4) == 40)
+assert(result.frame.nvarargs == 4)
+assert(result.frame.open_valid == true)
+assert(result.frame.open_base == 1)
+assert(result.frame.top == 5)
+"#,
+    );
+
+    // B=0 with zero varargs arms an active empty range.
+    check_fixture(
+        &all,
+        "",
+        "",
+        0,
+        r#"
+assert(rt.read_reg(result.frame, 1) == nil)
+assert(result.frame.open_valid == true)
+assert(result.frame.open_base == 1 and result.frame.top == 1)
+assert(result.frame.nvarargs == 0)
+"#,
+    );
+
+    // B=1 arms zero values; B>=2 pads or truncates to exactly B-1 values.
+    let zero = vararg(
+        vec![inst(Opcode::Vararg, 0, 1, 0), return_none()],
+        Vec::new(),
+        1,
+    );
+    check_fixture(
+        &zero,
+        "",
+        "9",
+        1,
+        r#"
+assert(result.frame.open_valid == true)
+assert(result.frame.open_base == 0 and result.frame.top == 0)
+assert(rt.read_reg(result.frame, 0) == nil)
+"#,
+    );
+
+    let padded = vararg(
+        vec![inst(Opcode::Vararg, 0, 4, 0), return_none()],
+        Vec::new(),
+        3,
+    );
+    check_fixture(
+        &padded,
+        "",
+        "10, 20",
+        2,
+        r#"
+assert(rt.read_reg(result.frame, 0) == 10)
+assert(rt.read_reg(result.frame, 1) == 20)
+assert(rt.read_reg(result.frame, 2) == nil)
+assert(result.frame.open_base == 0 and result.frame.top == 3)
+assert(result.frame.open_valid == true)
+"#,
+    );
+
+    let truncated = vararg(
+        vec![inst(Opcode::Vararg, 0, 3, 0), return_none()],
+        Vec::new(),
+        2,
+    );
+    check_fixture(
+        &truncated,
+        "",
+        "10, 20, 30",
+        3,
+        r#"
+assert(rt.read_reg(result.frame, 0) == 10)
+assert(rt.read_reg(result.frame, 1) == 20)
+assert(result.frame.open_base == 0 and result.frame.top == 2)
+assert(result.frame.open_valid == true)
+"#,
+    );
+}
+
+#[test]
+fn lua_runtime_executes_setlist_with_nil_holes_and_large_spill() {
+    let module = vararg(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0), // starting key = 1
+            inst(Opcode::Vararg, 2, 0, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0)],
+        3,
+    );
+    check_fixture(
+        &module,
+        "",
+        r#"10, nil, "x", 40"#,
+        4,
+        r#"
+assert(result.pc == 4 and result.opcode == 28)
+local t = rt.read_reg(result.frame, 0)
+assert(t[1] == 10 and t[2] == nil and t[3] == "x" and t[4] == 40 and t[5] == nil)
+assert(rt.read_reg(result.frame, 1) == 1)
+assert(rt.read_reg(result.frame, 2) == nil)
+assert(rt.read_addr(result.frame, 3) == nil)
+assert(rt.read_addr(result.frame, 4) == nil)
+assert(result.frame.top == 2)
+assert(result.frame.open_valid == false)
+"#,
+    );
+
+    // Zero values preserve existing table fields; one nil removes field 1.
+    let zero_one = vararg(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0),
+            inst_bx(Opcode::LoadK, 3, 1),
+            inst(Opcode::SetTable, 0, 1, 3),
+            inst(Opcode::Vararg, 2, 0, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0), Constant::Number(10.0)],
+        4,
+    );
+    let preserved = format!(
+        "{}\n{}",
+        "assert(rt.read_reg(result.frame, 0)[1] == 10)",
+        "assert(result.frame.top == 2 and result.frame.open_valid == false)"
+    );
+    check_fixture(&zero_one, "", "", 0, &preserved);
+    check_fixture(
+        &zero_one,
+        "",
+        "nil",
+        1,
+        r#"
+local t = rt.read_reg(result.frame, 0)
+assert(t[1] == nil)
+assert(result.frame.top == 2 and result.frame.open_valid == false)
+"#,
+    );
+
+    // Large expansion beyond the 255 static-register cap clears all spill.
+    let args = (1..=300)
+        .map(|index| {
+            if index == 5 || index == 150 || index == 300 {
+                "nil".to_string()
+            } else {
+                index.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut checks = String::from(
+        r#"
+assert(result.pc == 4 and result.opcode == 28)
+local t = rt.read_reg(result.frame, 0)
+local count = 0
+for _ in pairs(t) do count = count + 1 end
+assert(count == 297)
+"#,
+    );
+    for index in 1..=300usize {
+        let expected = if index == 5 || index == 150 || index == 300 {
+            "nil".to_string()
+        } else {
+            index.to_string()
+        };
+        checks.push_str(&format!("assert(t[{index}] == {expected})\n"));
+    }
+    checks.push_str(
+        r#"
+for addr = 2, 301 do
+  assert(rt.read_addr(result.frame, addr) == nil)
+end
+assert(rt.read_reg(result.frame, 2) == nil)
+assert(result.frame.top == 2 and result.frame.open_valid == false)
+"#,
+    );
+    check_fixture(&module, "", &args, 300, &checks);
+}
+
+#[test]
+fn lua_runtime_setlist_guard_order_keys_and_consumption() {
+    let module = vararg(vec![return_none()], Vec::new(), 4);
+    let blob = encode_module(&module);
+    let driver = r#"
+local rt = __artex
+local mod = rt.module()
+local env = {}
+local fn = rt.make(0, {}, env)
+local frame = rt.new_frame(mod, 0, fn, {}, {}, 0)
+local table_value = {}
+rt.write_reg(frame, 0, table_value)
+rt.write_reg(frame, 1, "not-a-key")
+rt.write_reg(frame, 2, 9)
+rt.write_reg(frame, 3, 8)
+frame.pc = 5
+
+local function assert_untouched()
+  assert(rt.read_reg(frame, 0) == table_value)
+  assert(rt.read_reg(frame, 1) == "not-a-key")
+  assert(rt.read_reg(frame, 2) == 9)
+  assert(rt.read_reg(frame, 3) == 8)
+  local count = 0
+  for _ in pairs(table_value) do count = count + 1 end
+  assert(count == 0)
+end
+
+-- Placement is checked first and precedes all guards/mutation.
+for _, operands in ipairs({ {2, 2, 1}, {0, 2, 2}, {1, 2, 1} }) do
+  local ok, err = pcall(rt.setlist, frame, operands[1], operands[2], operands[3])
+  assert(not ok and err == "artex vm: invalid bytecode: SETLIST operands", tostring(err))
+  assert_untouched()
+end
+
+-- Active guard precedes base mismatch, underflow and key validation.
+local ok, err = pcall(rt.setlist, frame, 0, 2, 1)
+assert(not ok and err == "artex vm: invalid bytecode: no active open range", tostring(err))
+assert_untouched()
+
+rt.arm_open(frame, 3, 1)
+ok, err = pcall(rt.setlist, frame, 0, 2, 1)
+assert(not ok and err == "artex vm: invalid bytecode: open range base mismatch", tostring(err))
+assert_untouched()
+assert(frame.open_valid == true and frame.open_base == 3 and frame.top == 4)
+
+frame.open_valid = true
+frame.open_base = 2
+frame.top = 1
+ok, err = pcall(rt.setlist, frame, 0, 2, 1)
+assert(not ok and err == "artex vm: invalid bytecode: open range underflow", tostring(err))
+assert_untouched()
+assert(frame.open_valid == true and frame.open_base == 2 and frame.top == 1)
+
+-- Invalid keys fail before any write/clear and leave the range active.
+rt.arm_open(frame, 2, 2)
+local invalid_keys = { "1", true, 0, -1, 1.5, math.huge, -math.huge, 0 / 0 }
+for _, key in ipairs(invalid_keys) do
+  rt.write_reg(frame, 1, key)
+  ok, err = pcall(rt.setlist, frame, 0, 2, 1)
+  assert(not ok and err == "artex vm: invalid bytecode: SETLIST base", tostring(err))
+  local current_key = rt.read_reg(frame, 1)
+  if key == key then
+    assert(current_key == key)
+  else
+    assert(current_key ~= current_key)
+  end
+  assert(rt.read_reg(frame, 2) == 9 and rt.read_reg(frame, 3) == 8)
+  local count = 0
+  for _ in pairs(table_value) do count = count + 1 end
+  assert(count == 0)
+  assert(frame.open_valid == true and frame.top == 4)
+end
+rt.write_reg(frame, 1, nil)
+ok, err = pcall(rt.setlist, frame, 0, 2, 1)
+assert(not ok and err == "artex vm: invalid bytecode: SETLIST base", tostring(err))
+
+-- A valid key consumes and clears the range, then reuse is rejected.
+rt.write_reg(frame, 1, 1)
+rt.setlist(frame, 0, 2, 1)
+assert(table_value[1] == 9 and table_value[2] == 8)
+assert(rt.read_reg(frame, 2) == nil and rt.read_reg(frame, 3) == nil)
+assert(frame.top == 2 and frame.open_valid == false)
+ok, err = pcall(rt.setlist, frame, 0, 2, 1)
+assert(not ok and err == "artex vm: invalid bytecode: no active open range", tostring(err))
+assert(table_value[1] == 9 and table_value[2] == 8)
+
+-- An active empty range with a valid key is accepted and consumed.
+rt.write_reg(frame, 1, 5)
+rt.arm_open(frame, 2, 0)
+rt.setlist(frame, 0, 2, 1)
+assert(table_value[5] == nil)
+assert(frame.top == 2 and frame.open_valid == false)
+print("ok")
+"#;
+    assert_eq!(run_runtime_driver(&blob, driver).trim(), "ok");
+}
+
+#[test]
+fn lua_runtime_setlist_program_error_paths() {
+    let no_active = simple(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0)],
+        3,
+    );
+    check_fixture_error(
+        &no_active,
+        "",
+        "",
+        0,
+        "artex vm: invalid bytecode: no active open range",
+        "",
+    );
+
+    let base_mismatch = vararg(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0),
+            inst(Opcode::Vararg, 3, 0, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0)],
+        4,
+    );
+    check_fixture_error(
+        &base_mismatch,
+        "",
+        "5, 6",
+        2,
+        "artex vm: invalid bytecode: open range base mismatch",
+        "",
+    );
+
+    let invalid_key = vararg(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0), // key = 0
+            inst(Opcode::Vararg, 2, 0, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(0.0)],
+        3,
+    );
+    check_fixture_error(
+        &invalid_key,
+        "",
+        "5",
+        1,
+        "artex vm: invalid bytecode: SETLIST base",
+        "",
+    );
+
+    let reuse = vararg(
+        vec![
+            inst(Opcode::NewTable, 0, 0, 0),
+            inst_bx(Opcode::LoadK, 1, 0),
+            inst(Opcode::Vararg, 2, 0, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(1.0)],
+        3,
+    );
+    check_fixture_error(
+        &reuse,
+        "",
+        "7",
+        1,
+        "artex vm: invalid bytecode: no active open range",
+        "",
+    );
+
+    let non_table = vararg(
+        vec![
+            inst_bx(Opcode::LoadK, 0, 0), // number destination
+            inst_bx(Opcode::LoadK, 1, 1), // key = 1
+            inst(Opcode::Vararg, 2, 0, 0),
+            inst(Opcode::SetList, 0, 2, 1),
+            return_none(),
+        ],
+        vec![Constant::Number(5.0), Constant::Number(1.0)],
+        3,
+    );
+    check_fixture_error(
+        &non_table,
+        "",
+        "7",
+        1,
+        "attempt to index a number value",
+        "",
+    );
 }

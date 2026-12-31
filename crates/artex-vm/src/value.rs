@@ -371,6 +371,24 @@ pub fn table_set(table: &TableRef, key: Value, value: Value) -> Result<(), VmErr
     Err(VmError::MetamethodDepth)
 }
 
+/// Host indexing (`value[key]`) used by `GETTABLE`. Tables honor
+/// `__index`; other value kinds have no metatable in the reference model.
+pub fn index_get(value: &Value, key: &Value) -> Result<Value, VmError> {
+    match value {
+        Value::Table(table) => table_get(table, key),
+        other => Err(VmError::index(other.type_name())),
+    }
+}
+
+/// Host indexed assignment (`value[key] = new_value`) used by `SETTABLE`.
+/// Tables honor `__newindex`; other value kinds cannot be indexed.
+pub fn index_set(value: &Value, key: Value, new_value: Value) -> Result<(), VmError> {
+    match value {
+        Value::Table(table) => table_set(table, key, new_value),
+        other => Err(VmError::index(other.type_name())),
+    }
+}
+
 /// Whether a string/number can be converted to a Lua number.
 pub fn parse_lua_number(bytes: &[u8]) -> Option<f64> {
     fn is_space(byte: u8) -> bool {

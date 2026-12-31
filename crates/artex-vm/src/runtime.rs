@@ -4,7 +4,7 @@
 pub const BYTECODE_PLACEHOLDER: &str = "__ARTEX_BYTECODE_BYTES__";
 
 /// The complete Lua 5.1 runtime template (bootstrap, loader, frame helpers
-/// and the milestone 4.3 execution subset).
+/// and the milestone 4.4 execution subset).
 pub const RUNTIME_TEMPLATE: &str = include_str!("runtime.lua");
 
 /// Escape arbitrary bytes as Lua 5.1 decimal escapes inside a quoted literal.

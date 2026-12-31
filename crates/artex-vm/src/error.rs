@@ -10,7 +10,7 @@ pub enum VmError {
     /// Container decode or static validation failed.
     Load(BytecodeError),
     /// The loader accepted this structurally valid instruction, but milestone
-    /// 4.3 does not execute it yet.
+    /// 4.4 does not execute it yet.
     UnsupportedOpcode {
         prototype: usize,
         pc: usize,
@@ -32,6 +32,12 @@ pub enum VmError {
         top: usize,
         pc: usize,
     },
+    /// Defensive `SETLIST` placement recheck failed (`A < B`, `C < B`, `A != C`).
+    SetListOperands { a: usize, b: usize, c: usize },
+    /// `SETLIST`'s starting key is not a finite integral number `>= 1`.
+    SetListBase { pc: usize },
+    /// Numeric `for` conversion failed for the named control value.
+    ForNumber { which: &'static str },
     /// Table key is nil or NaN (on a write).
     InvalidTableKey { reason: &'static str },
     /// Arithmetic on a non-numeric value without a usable metamethod.
@@ -67,6 +73,9 @@ impl VmError {
             Self::OpenRangeNoActive { .. } => "open_no_active",
             Self::OpenRangeBaseMismatch { .. } => "open_base_mismatch",
             Self::OpenRangeUnderflow { .. } => "open_underflow",
+            Self::SetListOperands { .. } => "setlist_operands",
+            Self::SetListBase { .. } => "setlist_base",
+            Self::ForNumber { .. } => "for_number",
             Self::InvalidTableKey { .. } => "table_key",
             Self::Arithmetic { .. } => "arithmetic",
             Self::Compare { .. } => "compare",
@@ -130,6 +139,11 @@ impl fmt::Display for VmError {
             Self::OpenRangeUnderflow { .. } => {
                 write!(f, "artex vm: invalid bytecode: open range underflow")
             }
+            Self::SetListOperands { .. } => {
+                write!(f, "artex vm: invalid bytecode: SETLIST operands")
+            }
+            Self::SetListBase { .. } => write!(f, "artex vm: invalid bytecode: SETLIST base"),
+            Self::ForNumber { which } => write!(f, "'for' {which} must be a number"),
             Self::InvalidTableKey { reason } => write!(f, "{reason}"),
             Self::Arithmetic { operand_type } => write!(
                 f,
@@ -153,7 +167,7 @@ impl fmt::Display for VmError {
             Self::MetamethodDepth => write!(f, "metamethod chain too deep"),
             Self::UnsupportedRootCall { proto_index } => write!(
                 f,
-                "artex vm: root function calls are not implemented in milestone 4.3 (prototype {proto_index})"
+                "artex vm: root function calls are not implemented in milestone 4.4 (prototype {proto_index})"
             ),
             Self::Host(message) => write!(f, "{message}"),
         }
