@@ -43,6 +43,8 @@ configuration validator.
 | `artex-transformations` | Extensible pass framework (`TransformPass`, `Pipeline`, `PassContext`, reports) and passes: string protection, constant protection, control-flow transforms over a CFG, semantic local renaming, presets and seeds | `artex-diagnostics`, `artex-ast`, `artex-parser`, `artex-semantic`, `getrandom` |
 | `artex-config` | Strict TOML schema (`deny_unknown_fields`), range/combination validation with field-level errors, preset resolution, CLI override merging (`resolve`), output/validation settings | `artex-diagnostics`, `artex-transformations`, `serde`, `toml` |
 | `artex-codegen` | Minified source generator, deterministic literal normalization, precedence/associativity-safe printing | `artex-diagnostics`, `artex-ast` |
+| `artex-bytecode` | Frozen v1 VM ISA, binary container encoder/decoder, static validator, disassembler (Phase 4, Milestone 4.2) | none (std only) |
+| `artex-vm` | Lua 5.1 VM value model, frame/spill/`top`/open-range engine, loader, Rust reference interpreter, standalone `runtime.lua` template, isolated §5.3.3/§25 fixed-prefix predicate (Phase 4, Milestones 4.3–4.4; no AST/semantic/parser deps) | `artex-bytecode` |
 | `artex-cli` | `artex` binary: `build`, `benchmark`, `config init`, `inspect`, `validate`, `version`, help; presets/seeds/flags, JSON/quiet/verbose modes, batch builds, output re-validation, heap-counting allocator | all front-end/config/transformations/codegen crates |
 
 ## Design decisions
@@ -175,6 +177,22 @@ disk.
     tests; Luau validated statically because no Luau runtime is installed.
   - See [`benchmarks.md`](benchmarks.md) for actual measurements and
     [`configuration.md`](configuration.md) for the CLI/config reference.
-- **Phase 4 (Custom VM): not started.** No virtualization, bytecode or VM
-  claims exist in the product. Later phases (API/dashboard, additional
-  dialect targets) remain planned in [`implementation-plan.md`](implementation-plan.md).
+- **Phase 4 (Custom VM): in progress (Milestones 4.1–4.4 complete).**
+  - **4.1 (design):** specification frozen at revision 4.4 in
+    [`vm-design.md`](vm-design.md) (no DEBUG section in v1, `SETLIST = 0x26`,
+    conservative whole-subtree fallback for fixed prefixes before open
+    expansions).
+  - **4.2 (`artex-bytecode`):** ISA, binary container codec, static validator,
+    disassembler and mutation fuzz tests.
+  - **4.3–4.4 (`artex-vm`):** value model, frame/spill/`top`/`open_base`
+    engine, loader, Rust reference interpreter and `runtime.lua` for the
+    30-opcode basic subset (constants, moves, arithmetic/logic/comparisons,
+    globals with dynamic environments, `NEWTABLE`/`GETTABLE`/`SETTABLE`,
+    `JMP`/`JMPIF`/`JMPIFNOT`, `FORPREP`/`FORLOOP`, `VARARG`, `SETLIST`),
+    isolated §5.3.3/§25 predicate in `predicate.rs`, and differential tests
+    against native Lua 5.1.5.
+  - Not yet implemented: `CALL`/`TAILCALL`/`RETURN`, closures/upvalues/cells,
+    generic `for`, AST lowering, selection, pipeline/CLI/config integration
+    (Milestones 4.5–4.8). The CLI does not claim virtualization.
+  - Later phases (API/dashboard, additional dialect targets) remain planned in
+    [`implementation-plan.md`](implementation-plan.md).

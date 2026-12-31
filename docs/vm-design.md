@@ -1,9 +1,12 @@
 # Artex Custom VM — Architecture and Implementation Plan
 
-Status: **Milestone 4.1 (design only), revision 4.4.** No VM code, bytecode
-format, runtime or virtualization option exists in the workspace yet. Nothing
-in the product, CLI or presets claims virtualization until the corresponding
-milestones are implemented and verified.
+Status: **Milestones 4.1–4.4 implemented (revision 4.4 frozen for v1).**
+`artex-bytecode` (4.2) and `artex-vm` (4.3–4.4) implement the frozen v1 ISA,
+container format, validator, Rust reference interpreter, Lua 5.1 runtime
+template, isolated §5.3.3/§25 fixed-prefix predicate and differential tests
+against native Lua 5.1.5. No AST lowering, selection, pipeline, CLI or preset
+integration exists yet; nothing in the product CLI claims virtualization.
+Milestones 4.5–4.8 remain pending.
 
 Date: 2026-12-31
 
@@ -3600,9 +3603,10 @@ No changes expected in `artex-diagnostics`, `artex-lexer`, `artex-parser`
 
 Each milestone is completed and verified before the next starts.
 
-- **4.1 Architecture audit and VM specification (this document).** Exit:
-  design reviewed and approved; no VM code yet.
-- **4.2 Bytecode representation and serialization.** `artex-bytecode` crate:
+- **4.1 Architecture audit and VM specification (this document).** Complete
+  (revision 4.4).
+- **4.2 Bytecode representation and serialization.** *(Implemented in
+  `artex-bytecode`.)* `artex-bytecode` crate:
   ISA, exact ABC/ABx/AsBx/AB/A encoding/decoding (§6.1), operand-constraint
   validation for every opcode including `SETLIST` (`0x26`, canonical
   `A < B`, `C < B`, `A != C`, overlapping operands rejected) with invalid
@@ -3614,7 +3618,8 @@ Each milestone is completed and verified before the next starts.
   canonical `SETLIST R1, R3, R2` word, `SETLIST` operand-overlap rejection
   tests, container negative tests and seeded decoder fuzz tests. Exit: tests
   (§15.2, §15.15), clippy, fmt clean; no pipeline changes.
-- **4.3 Runtime value model and execution engine.** `artex-vm` reference
+- **4.3 Runtime value model and execution engine.** *(Implemented in
+  `artex-vm`.)* `artex-vm` reference
   interpreter + Lua 5.1 runtime template loader/loop for constants, moves,
   arithmetic/logic/comparisons, `GETGLOBAL`/`SETGLOBAL` with dynamic
   per-frame environments; runtime primitive bootstrap capturing/validating
@@ -4699,5 +4704,8 @@ limitation, not a silent miscompile, and is revisited only if later
 requirements demand virtualization of those forms. No new unresolved design
 issue is introduced by revision 4.4.
 
-Status: awaiting explicit approval of this revision-4.4 design before
-starting milestone 4.2. No implementation changes have been made.
+Status: revision-4.4 technical decisions are frozen and preserved without
+changes. Milestones 4.1–4.4 are implemented and verified (`artex-bytecode` and
+`artex-vm`, plus the isolated §5.3.3/§25 predicate in `predicate.rs`).
+Milestone 4.5 (`CALL`/`TAILCALL`/`RETURN`, explicit frames, prefix-free
+lowering and additive `artex-semantic` function inventory) has not started.

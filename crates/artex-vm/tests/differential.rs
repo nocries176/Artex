@@ -1274,10 +1274,9 @@ fn differential_supported_instruction_expires_active_open_range_and_error_is_ato
     assert_eq!(snapshot.open_base, 1);
     assert_eq!(snapshot.top, 4);
 
-    // Lua: the same prepared frame state through the runtime helpers, then a
-    // single supported step via the closure factory would create a fresh
-    // frame; instead verify helper arming/expiry equivalence and the final
-    // execution snapshot of the same module.
+    // Lua: verify helper arming/expiry, real exec_root range expiry when ADD
+    // intervenes between VARARG and SETLIST, and final execution snapshot of
+    // the same module.
     let driver = r#"
 local rt = __artex
 local mod = rt.module()
@@ -1296,16 +1295,80 @@ print("ok")
 "#;
     assert_eq!(run_runtime_driver(&blob, driver).trim(), "ok");
 
+    // Real open-range expiry inside runtime.lua: NEWTABLE -> LOADK -> VARARG
+    // -> ADD (non-consumer expires active range) -> SETLIST must fail with
+    // "no active open range" without mutating the destination table.
+    let expiry_module = module_with_prototypes(
+        vec![Constant::Number(1.0)],
+        vec![Prototype {
+            param_count: 0,
+            is_vararg: true,
+            max_registers: 4,
+            upvalues: Vec::new(),
+            code: vec![
+                inst(Opcode::NewTable, 0, 0, 0),
+                inst_bx(Opcode::LoadK, 1, 0),
+                inst(Opcode::Vararg, 2, 0, 0),
+                inst(Opcode::Add, 3, 1, 1),
+                inst(Opcode::SetList, 0, 2, 1),
+                return_none(),
+            ],
+        }],
+        vec![RootPrototype {
+            proto_index: 0,
+            capture_count: 0,
+        }],
+    );
+    let expiry_blob = encode_module(&expiry_module);
+    let loaded_expiry = LoadedModule::decode(&expiry_blob).unwrap();
+    let rust_expiry = Interpreter::new(loaded_expiry)
+        .execute_function(
+            &FunctionRef::root(0, Table::new()),
+            &[Value::Number(7.0), Value::Number(8.0)],
+        )
+        .unwrap();
+    match rust_expiry {
+        RunOutcome::Error { error, snapshot } => {
+            assert_eq!(
+                error.to_string(),
+                "artex vm: invalid bytecode: no active open range"
+            );
+            assert_eq!(snapshot.pc, 4);
+            assert!(!snapshot.open_valid);
+            let Value::Table(table) = &snapshot.regs[0] else {
+                panic!("expected table in R0");
+            };
+            assert_eq!(table.borrow().raw_len(), 0);
+            assert_eq!(snapshot.regs[3], Value::Number(2.0));
+        }
+        _ => panic!("expected open-range expiry error in Rust"),
+    }
+    let expiry_driver = r#"
+local rt = __artex
+local mod = rt.module()
+local env = {}
+local fn = rt.make(0, {}, env)
+local ok, err = pcall(function()
+  rt.exec_root(mod, 0, fn, {}, { 7, 8 }, 2)
+end)
+assert(not ok)
+assert(err == "artex vm: invalid bytecode: no active open range", tostring(err))
+print("ok")
+"#;
+    assert_eq!(run_runtime_driver(&expiry_blob, expiry_driver).trim(), "ok");
+
     // Error atomicity: a failing ADD must leave its destination untouched and
     // stop at the failing pc in Rust; the real Lua runtime propagates the same
-    // error class and leaves environment side effects observable.
+    // error class and leaves prior observable environment writes intact while
+    // never committing the failing instruction.
     let error_module = simple_module(
         vec![
             inst_bx(Opcode::LoadK, 0, 0),
+            inst_bx(Opcode::SetGlobal, 0, 1),
             inst(Opcode::Add, 1, 0, 2),
             return_none(),
         ],
-        vec![Constant::Number(9.0)],
+        vec![Constant::Number(9.0), Constant::String(b"before".to_vec())],
         3,
     );
     let error_blob = encode_module(&error_module);
@@ -1314,16 +1377,36 @@ print("ok")
     let env = Table::new();
     let function = FunctionRef::root(0, env.clone());
     let outcome = interpreter.execute_function(&function, &[]).unwrap();
-    match outcome {
+    let rust_class = match outcome {
         RunOutcome::Error { error, snapshot } => {
-            assert_eq!(classify_message(&error.to_string()), "arithmetic");
-            assert_eq!(snapshot.pc, 1);
+            let class = classify_message(&error.to_string());
+            assert_eq!(class, "arithmetic");
+            assert_eq!(snapshot.pc, 2);
             assert_eq!(snapshot.regs[0], Value::Number(9.0));
             assert_eq!(snapshot.regs[1], Value::Nil);
             assert_eq!(snapshot.regs[2], Value::Nil);
+            assert_eq!(
+                env.borrow().raw_get(&Value::from_text("before")),
+                Value::Number(9.0)
+            );
+            class
         }
         _ => panic!("expected an arithmetic error"),
-    }
+    };
+    let error_driver = r#"
+local rt = __artex
+local mod = rt.module()
+local env = {}
+local fn = rt.make(0, {}, env)
+local ok, err = pcall(function()
+  rt.exec_root(mod, 0, fn, {}, {}, 0)
+end)
+assert(not ok)
+assert(env.before == 9)
+print(tostring(err))
+"#;
+    let lua_err = run_runtime_driver(&error_blob, error_driver);
+    assert_eq!(classify_message(lua_err.trim()), rust_class);
 }
 
 // ---------------------------------------------------------------------------

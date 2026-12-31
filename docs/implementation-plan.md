@@ -189,12 +189,33 @@ Delivered in the README submilestones 3.1–3.8. See
   were listed as a later testing item in the original plan; unit and
   integration coverage is extensive but not fuzzed).
 
-## Phase 4 — Custom VM (after Phase 3)
+## Phase 4 — Custom VM (in progress: Milestones 4.1–4.4 complete)
 
-Define a custom IR/instruction set, bytecode compiler/validator, stack or
-register runtime, closures/upvalues, error handling, selective virtualization
-with explicit fallback diagnostics, and a tested supported subset before
-claiming compatibility.
+Specification: [`vm-design.md`](vm-design.md) (revision 4.4).
+
+- **4.1 — Architecture audit & VM specification (COMPLETE):** revision 4.4
+  freezes the v1 ISA, container format (DEBUG-free), dynamic per-frame
+  `spill`, exclusive `top`, explicit `open_base`, `SETLIST = 0x26` placement
+  and guard order, and the conservative whole-subtree fallback policy for
+  fixed prefixes before open expansions (§5.3.3/§25).
+- **4.2 — Bytecode representation and serialization (COMPLETE):**
+  `artex-bytecode` crate (std only) with ISA encoding/decoding, v1 container
+  codec, static validator, deterministic disassembler and fuzz tests.
+- **4.3 — Runtime value model and execution engine (COMPLETE):** `artex-vm`
+  crate (`artex-bytecode` only) with `value.rs`, `frame.rs`, `loader.rs`,
+  `error.rs`, Rust reference interpreter and standalone `runtime.lua` for
+  constants, moves, arithmetic/logic/comparisons and dynamic globals.
+- **4.4 — Basic tables, control flow, numeric `for`, `VARARG`, `SETLIST` and
+  isolated §5.3.3 predicate (COMPLETE):** adds `NEWTABLE`, `GETTABLE`,
+  `SETTABLE`, `JMP`, `JMPIF`, `JMPIFNOT`, `FORPREP`, `FORLOOP`, `VARARG` and
+  `SETLIST` in both the Rust interpreter and `runtime.lua`, plus
+  `predicate.rs` (pure syntactic classifier with unit tests) and differential
+  tests against native Lua 5.1.5. No AST lowering, selection, pipeline or CLI
+  integration yet.
+- **4.5–4.8 (PENDING):** `CALL`/`TAILCALL`/`RETURN`, explicit frames,
+  prefix-free lowering and additive `artex-semantic` function inventory (4.5);
+  closures/upvalues/cells (4.6); selective virtualization (4.7);
+  pipeline/CLI/config integration (4.8).
 
 ## Phases 5–7 (later)
 
